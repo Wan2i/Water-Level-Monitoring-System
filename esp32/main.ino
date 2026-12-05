@@ -3,17 +3,30 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 
+
+
+
+// ==================================
+// TODO: major note
+// 1. create timestamp for each data sent to the backend. 
+// 2. change wifi band from 5gz to 2.4gz
+// 3. create rainsensor reading function and send data to backend
+// 4. rework codebase
+// ==================================
+
+// 0. SETUP
+
+
 // ===================================
 // 1. WIFI CONFIGURATION
 // ===================================
 
-// IMPORTTANT: Change these to your WiFi BAND from 5g to 2.4g.
-const char *WIFI_SSID = "Darth Vader Pantry";
-const char *WIFI_PASSWORD = "qwertyuiop";
+// const char *WIFI_SSID = "Darth Vader Pantry";
+// const char *WIFI_PASSWORD = "qwertyuiop";
+const char* WIFI_SSID = "wnzy s26+";
+const char* WIFI_PASSWORD = "12345678";
 
-// Replace with your laptop's LAN IPv4 address.
-// Do not use localhost or 127.0.0.1.
-const char *API_URL = "http://10.65.135.97/water_monitor/api/insert_data.php"; //
+const char *API_URL = "http://10.20.141.245/water_monitor/api/insert_data.php"; 
 
 // ===================================
 // 2. DEVICE CONFIGURATION
@@ -35,6 +48,7 @@ const char *DEVICE_ID = "tank_001";
 // 3. TANK CALIBRATION
 // ===================================
 
+// TODO: Adjust these values based on your tank's dimensions and the sensor's placement.
 // Measure these distances for your actual tank.
 const float D_EMPTY = 100.0;
 const float D_FULL = 20.0;
