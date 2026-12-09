@@ -1,98 +1,187 @@
+// Actual device_id from devices table
+// const int DEVICE_ID = 1;
+
+// // measurement_status table IDs
+// const int STATUS_NORMAL       = 1;
+// const int STATUS_LOW          = 2;
+// const int STATUS_HIGH         = 3;
+// const int STATUS_CRITICAL     = 4;
+// const int STATUS_SENSOR_ERROR = 5;
+
+// // rain_condition table IDs
+// const int RAIN_NONE     = 1;
+// const int RAIN_LIGHT    = 2;
+// const int RAIN_MODERATE = 3;
+// const int RAIN_HEAVY    = 4;
+
 
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <time.h>
 
+// ==========================================
+// 1. SYSTEM CONFIGURATION
+// ==========================================
 
+#define SIMULATION_MODE true
 
-
-// ==================================
-// TODO: major note
-// 1. create timestamp for each data sent to the backend. 
-// 2. change wifi band from 5gz to 2.4gz
-// 3. create rainsensor reading function and send data to backend
-// 4. rework codebase
-// ==================================
-
-// 0. SETUP
-
-
-// ===================================
-// 1. WIFI CONFIGURATION
-// ===================================
-
-// const char *WIFI_SSID = "Darth Vader Pantry";
-// const char *WIFI_PASSWORD = "qwertyuiop";
 const char* WIFI_SSID = "wnzy s26+";
 const char* WIFI_PASSWORD = "12345678";
 
 const char *API_URL = "http://10.20.141.245/water_monitor/api/insert_data.php"; 
 
-// ===================================
-// 2. DEVICE CONFIGURATION
-// ===================================
+// IMPORTANT: Use the actual devices.device_id
+const int DEVICE_ID = 1;
 
-const char *DEVICE_ID = "tank_001";
+// ==========================================
+// 2. DATABASE LOOKUP IDs
+// ==========================================
 
-// GPIO pins
+// measurement_status table
+const int STATUS_NORMAL       = 1;
+const int STATUS_LOW          = 2;
+const int STATUS_HIGH         = 3;
+const int STATUS_CRITICAL     = 4;
+const int STATUS_SENSOR_ERROR = 5;
+
+// rain_condition table
+const int RAIN_NONE     = 1;
+const int RAIN_LIGHT    = 2;
+const int RAIN_MODERATE = 3;
+const int RAIN_HEAVY    = 4;
+
+// ==========================================
+// 3. GPIO CONFIGURATION
+// ==========================================
+
 #define TRIG_PIN 5
 #define ECHO_PIN 18
-#define WATER_SENSOR_PIN 19
+
+#define WATER_SENSOR_PIN 34
+#define RAIN_SENSOR_PIN 35
+
 #define BUZZER_PIN 23
 
-// Change this depending on your sensor module.
-// Some modules output LOW when water is detected.
-#define WATER_ACTIVE LOW
+// ==========================================
+// 4. TANK CALIBRATION
+// ==========================================
 
-// ===================================
-// 3. TANK CALIBRATION
-// ===================================
-
-// TODO: Adjust these values based on your tank's dimensions and the sensor's placement.
-// Measure these distances for your actual tank.
+// Distance from ultrasonic sensor to tank bottom
 const float D_EMPTY = 100.0;
+
+// Distance from ultrasonic sensor to water
+// when tank is considered full
 const float D_FULL = 20.0;
 
-// Water level alarm threshold
+// Tank usable water depth
+const float TANK_HEIGHT = D_EMPTY - D_FULL;
+
+// Water level thresholds
 const float LOW_THRESHOLD = 20.0;
+const float HIGH_THRESHOLD = 80.0;
 const float CRITICAL_THRESHOLD = 90.0;
 
-// Send data every 5 seconds
+// ==========================================
+// 5. SENSOR CALIBRATION
+// ==========================================
+
+// Water sensor threshold.
+// Adjust after checking raw readings.
+const int WATER_THRESHOLD = 1200;
+
+// Rain sensor thresholds.
+// Assumes lower analog reading means wetter.
+
+const int RAIN_LIGHT_THRESHOLD = 3500;
+const int RAIN_MODERATE_THRESHOLD = 2500;
+const int RAIN_HEAVY_THRESHOLD = 1500;
+
+// ==========================================
+// 6. TIMING
+// ==========================================
+
 const unsigned long SEND_INTERVAL = 5000;
 
 unsigned long previousSend = 0;
 
-// ===================================
-// 4. WIFI CONNECTION
-// ===================================
+// ==========================================
+// 7. WIFI CONNECTION
+// ==========================================
 
 void connectWiFi()
 {
+    if (SIMULATION_MODE) return;
+
     Serial.print("Connecting to WiFi");
 
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-    while (WiFi.status() != WL_CONNECTED)
+    unsigned long startTime = millis();
+
+    while (WiFi.status() != WL_CONNECTED && millis() - startTime < 15000)
     {
         delay(500);
         Serial.print(".");
     }
 
     Serial.println();
-    Serial.println("WiFi connected!");
 
-    Serial.print("ESP32 IP: ");
-    Serial.println(WiFi.localIP());
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        Serial.println("WiFi connected!");
+        Serial.print("IP: ");
+        Serial.println(WiFi.localIP());
+
+        // Malaysia timezone: UTC+8
+        configTime(
+            8 * 3600,
+            0,
+            "pool.ntp.org",
+            "time.google.com"
+        );
+    }
+    else
+    {
+        Serial.println("WiFi connection failed!");
+    }
 }
 
-// ===================================
-// 5. ULTRASONIC SENSOR
-// ===================================
+// ==========================================
+// 8. TIMESTAMP
+// ==========================================
+
+String getTimestamp()
+{
+    struct tm timeInfo;
+
+    if (!getLocalTime(&timeInfo, 1000))
+    {
+        return "";
+    }
+
+    char buffer[25];
+
+    strftime(
+        buffer,
+        sizeof(buffer),
+        "%Y-%m-%d %H:%M:%S",
+        &timeInfo
+    );
+
+    return String(buffer);
+}
+
+// ==========================================
+// 9. ULTRASONIC SENSOR
+// ==========================================
 
 float readDistance()
 {
     const int SAMPLE_COUNT = 5;
+
     float readings[SAMPLE_COUNT];
+
     int validCount = 0;
 
     for (int i = 0; i < SAMPLE_COUNT; i++)
@@ -102,16 +191,16 @@ float readDistance()
 
         digitalWrite(TRIG_PIN, HIGH);
         delayMicroseconds(10);
+
         digitalWrite(TRIG_PIN, LOW);
 
-        unsigned long duration = pulseIn(
-            ECHO_PIN,
-            HIGH,
-            30000);
+        unsigned long duration =
+            pulseIn(ECHO_PIN, HIGH, 30000);
 
         if (duration > 0)
         {
-            float distance = duration * 0.0343 / 2.0;
+            float distance =
+                duration * 0.0343 / 2.0;
 
             if (distance >= 2 && distance <= 400)
             {
@@ -127,7 +216,7 @@ float readDistance()
         return -1;
     }
 
-    // Sort readings to calculate the median.
+    // Sort readings
     for (int i = 0; i < validCount - 1; i++)
     {
         for (int j = i + 1; j < validCount; j++)
@@ -135,24 +224,30 @@ float readDistance()
             if (readings[i] > readings[j])
             {
                 float temp = readings[i];
+
                 readings[i] = readings[j];
                 readings[j] = temp;
             }
         }
     }
 
+    // Median calculation
     if (validCount % 2 == 1)
     {
         return readings[validCount / 2];
     }
 
-    return ( readings[validCount / 2 - 1] + readings[validCount / 2]) / 2.0;
+    return (
+        readings[validCount / 2 - 1] +
+        readings[validCount / 2]
+    ) / 2.0;
 }
 
-// ===================================
-// 6. WATER LEVEL CALCULATION
-// ===================================
+// ==========================================
+// 10. WATER LEVEL CALCULATION
+// ==========================================
 
+// Actual water depth in cm
 float calculateWaterLevel(float distance)
 {
     if (distance < 0)
@@ -160,133 +255,225 @@ float calculateWaterLevel(float distance)
         return -1;
     }
 
-    float percentage =
-        ((D_EMPTY - distance) /
-         (D_EMPTY - D_FULL)) *
-        100.0;
+    float waterLevel = D_EMPTY - distance;
 
-    percentage = constrain(percentage, 0.0, 100.0);
+    waterLevel = constrain(
+        waterLevel,
+        0.0,
+        TANK_HEIGHT
+    );
 
-    return percentage;
+    return waterLevel;
 }
 
-// ===================================
-// 7. WATER DETECTION SENSOR
-// ===================================
-
-bool readWaterSensor()
+// Water percentage
+float calculateWaterPercentage(float waterLevel)
 {
-    int sensorValue = digitalRead(WATER_SENSOR_PIN);
+    if (waterLevel < 0)
+    {
+        return -1;
+    }
 
-    return sensorValue == WATER_ACTIVE;
+    float percentage =
+        (waterLevel / TANK_HEIGHT) * 100.0;
+
+    return constrain(percentage, 0.0, 100.0);
 }
 
-// ===================================
-// 8. STATUS AND BUZZER
-// ===================================
+// ==========================================
+// 11. WATER LEVEL SENSOR
+// ==========================================
 
-String determineStatus(
-    float waterLevel,
-    bool waterDetected,
-    bool sensorError)
+int readWaterSensor()
+{
+    return analogRead(WATER_SENSOR_PIN);
+}
+
+bool detectWater(int sensorValue)
+{
+    return sensorValue >= WATER_THRESHOLD;
+}
+
+// ==========================================
+// 12. RAIN SENSOR
+// ==========================================
+
+int readRainSensor()
+{
+    return analogRead(RAIN_SENSOR_PIN);
+}
+
+// Return rain_condition ID
+int determineRainCondition(int rainValue)
+{
+    if (rainValue >= RAIN_LIGHT_THRESHOLD)
+    {
+        return RAIN_NONE;
+    }
+
+    if (rainValue >= RAIN_MODERATE_THRESHOLD)
+    {
+        return RAIN_LIGHT;
+    }
+
+    if (rainValue >= RAIN_HEAVY_THRESHOLD)
+    {
+        return RAIN_MODERATE;
+    }
+
+    return RAIN_HEAVY;
+}
+
+// ==========================================
+// 13. MEASUREMENT STATUS
+// ==========================================
+
+// Return measurement_status ID
+int determineMeasurementStatus(
+    float waterPercentage,
+    bool sensorError
+)
 {
     if (sensorError)
     {
-        return "SENSOR_ERROR";
+        return STATUS_SENSOR_ERROR;
     }
 
-    if (waterDetected || waterLevel >= CRITICAL_THRESHOLD)
+    if (waterPercentage >= CRITICAL_THRESHOLD)
     {
-        return "CRITICAL";
+        return STATUS_CRITICAL;
     }
 
-    if (waterLevel <= LOW_THRESHOLD)
+    if (waterPercentage >= HIGH_THRESHOLD)
     {
-        return "LOW";
+        return STATUS_HIGH;
     }
 
-    if (waterLevel >= 80.0)
+    if (waterPercentage <= LOW_THRESHOLD)
     {
-        return "HIGH";
+        return STATUS_LOW;
     }
 
-    return "NORMAL";
+    return STATUS_NORMAL;
 }
 
-void controlBuzzer(
-    float waterLevel,
-    bool waterDetected,
-    bool sensorError)
+// ==========================================
+// 14. BUZZER
+// ==========================================
+
+bool controlBuzzer(
+    float waterPercentage,
+    bool sensorError
+)
 {
-    bool alarm = !sensorError &&
-                (waterDetected || waterLevel >= CRITICAL_THRESHOLD);
+    bool alarm = !sensorError && waterPercentage >= CRITICAL_THRESHOLD;
 
-    digitalWrite(BUZZER_PIN, alarm ? HIGH : LOW);
+    digitalWrite( BUZZER_PIN, alarm ? HIGH : LOW );
+
+    return alarm;
 }
 
-// ===================================
-// 9. SEND DATA TO PHP API
-// ===================================
+// ==========================================
+// 15. JSON GENERATION
+// ==========================================
 
-void sendData(
+String generateJSON(
     float distance,
     float waterLevel,
-    bool waterDetected,
-    String status,
-    bool buzzerState)
+    float waterPercentage,
+    int rainValue,
+    int rainCondition,
+    int measurementStatus
+)
 {
+    JsonDocument doc;
+
+    doc["device_id"] = DEVICE_ID;
+
+    // sensor_reading columns
+    doc["distance"] = distance;
+    doc["water_level"] = waterLevel;
+    doc["water_level_percent"] = waterPercentage;
+
+    doc["rain_sensor_value"] = rainValue;
+
+    // Foreign keys
+    doc["rc_id"] = rainCondition;
+    doc["measurement_id"] = measurementStatus;
+
+    // Device-side timestamp
+    String timestamp = getTimestamp();
+
+    if (timestamp.length() > 0)
+    {
+        doc["recorded_at"] = timestamp;
+    }
+
+    String payload;
+
+    serializeJson(doc, payload);
+
+    return payload;
+}
+
+// ==========================================
+// 16. SEND DATA TO BACKEND
+// ==========================================
+
+void sendData(String payload)
+{
+    Serial.println();
+    Serial.println("JSON PAYLOAD:");
+    Serial.println(payload);
+
+    // Simulation mode:
+    // Print JSON without HTTP transmission.
+    if (SIMULATION_MODE)
+    {
+        Serial.println("SIMULATION: HTTP skipped.");
+        return;
+    }
+
     if (WiFi.status() != WL_CONNECTED)
     {
-        Serial.println("WiFi disconnected. Reconnecting...");
         connectWiFi();
     }
 
     if (WiFi.status() != WL_CONNECTED)
     {
+        Serial.println("Unable to send data.");
         return;
     }
 
     HTTPClient http;
 
     http.begin(API_URL);
-    http.addHeader("Content-Type", "application/json");
 
-    JsonDocument doc;
+    http.addHeader(
+        "Content-Type",
+        "application/json"
+    );
 
-    doc["device_id"] = DEVICE_ID;
-    doc["distance_cm"] = distance;
-    doc["water_level_percent"] = waterLevel;
-    doc["water_detected"] = waterDetected;
-    doc["status"] = status;
-    doc["buzzer_state"] = buzzerState;
+    int responseCode = http.POST(payload);
 
-    String payload;
-    serializeJson(doc, payload);
+    Serial.print("HTTP Response: ");
+    Serial.println(responseCode);
 
-    Serial.println("Sending data to server:");
-    Serial.println(payload);
-
-    int httpResponseCode = http.POST(payload);
-
-    if (httpResponseCode > 0)
+    if (responseCode > 0)
     {
-        Serial.print("HTTP Response: ");
-        Serial.println(httpResponseCode);
-
         Serial.println(http.getString());
     }
     else
     {
-        Serial.print("HTTP Error: ");
-        Serial.println(httpResponseCode);
+        Serial.println("HTTP transmission failed.");
     }
 
     http.end();
 }
 
-// ===================================
-// 10. SETUP
-// ===================================
+// ==========================================
+// 17. SETUP
+// ==========================================
 
 void setup()
 {
@@ -294,20 +481,37 @@ void setup()
 
     pinMode(TRIG_PIN, OUTPUT);
     pinMode(ECHO_PIN, INPUT);
+
     pinMode(WATER_SENSOR_PIN, INPUT);
+    pinMode(RAIN_SENSOR_PIN, INPUT);
+
     pinMode(BUZZER_PIN, OUTPUT);
 
     digitalWrite(TRIG_PIN, LOW);
     digitalWrite(BUZZER_PIN, LOW);
 
-    connectWiFi();
+    analogReadResolution(12);
 
-    Serial.println("Smart Water Monitoring Started!");
+    if (!SIMULATION_MODE)
+    {
+        connectWiFi();
+    }
+
+    Serial.println();
+    Serial.println("==============================");
+    Serial.println("WATER LEVEL MONITORING SYSTEM");
+    Serial.println("==============================");
+
+    Serial.print("Mode: ");
+
+    Serial.println(
+        SIMULATION_MODE ? "SIMULATION" : "REAL HARDWARE"
+    );
 }
 
-// ===================================
-// 11. MAIN LOOP
-// ===================================
+// ==========================================
+// 18. MAIN LOOP
+// ==========================================
 
 void loop()
 {
@@ -319,35 +523,53 @@ void loop()
 
         // Read sensors
         float distance = readDistance();
-        bool waterDetected = readWaterSensor();
 
+        int waterRaw = readWaterSensor();
+
+        int rainValue = readRainSensor();
+
+        // Check ultrasonic sensor
         bool sensorError = distance < 0;
 
-        // Calculate water level
-        float waterLevel = calculateWaterLevel(distance);
+        // Calculate water measurements
+        float waterLevel =
+            calculateWaterLevel(distance);
 
-        // Determine system status
-        String status = determineStatus(
-            waterLevel,
-            waterDetected,
-            sensorError);
+        float waterPercentage =
+            calculateWaterPercentage(waterLevel);
+
+        // Read water sensor for verification
+        bool waterDetected =
+            detectWater(waterRaw);
+
+        // Determine rainfall condition
+        int rainCondition =
+            determineRainCondition(rainValue);
+
+        // Determine measurement status
+        int measurementStatus =
+            determineMeasurementStatus(
+                waterPercentage,
+                sensorError
+            );
 
         // Control buzzer
-        controlBuzzer(
-            waterLevel,
-            waterDetected,
-            sensorError);
-
         bool buzzerState =
-            !sensorError &&
-            (waterDetected || waterLevel >= CRITICAL_THRESHOLD);
+            controlBuzzer(
+                waterPercentage,
+                sensorError
+            );
 
-        // Display readings
-        Serial.println("\n========== WATER MONITOR ==========");
+        // ==================================
+        // SERIAL MONITOR
+        // ==================================
+
+        Serial.println();
+        Serial.println("========== SENSOR READINGS ==========");
 
         if (sensorError)
         {
-            Serial.println("Ultrasonic sensor: ERROR");
+            Serial.println("Ultrasonic: ERROR");
         }
         else
         {
@@ -357,26 +579,44 @@ void loop()
 
             Serial.print("Water Level: ");
             Serial.print(waterLevel);
+            Serial.println(" cm");
+
+            Serial.print("Water Percentage: ");
+            Serial.print(waterPercentage);
             Serial.println("%");
         }
+
+        Serial.print("Water Sensor Raw: ");
+        Serial.println(waterRaw);
 
         Serial.print("Water Detected: ");
         Serial.println(waterDetected ? "YES" : "NO");
 
-        Serial.print("Status: ");
-        Serial.println(status);
+        Serial.print("Rain Sensor Raw: ");
+        Serial.println(rainValue);
+
+        Serial.print("Rain Condition ID: ");
+        Serial.println(rainCondition);
+
+        Serial.print("Measurement Status ID: ");
+        Serial.println(measurementStatus);
 
         Serial.print("Buzzer: ");
         Serial.println(buzzerState ? "ON" : "OFF");
 
-        Serial.println("===================================");
+        Serial.println("=====================================");
 
-        // Send readings to PHP backend
-        sendData(
+        // Generate JSON
+        String payload = generateJSON(
             distance,
             waterLevel,
-            waterDetected,
-            status,
-            buzzerState);
+            waterPercentage,
+            rainValue,
+            rainCondition,
+            measurementStatus
+        );
+
+        // Send JSON
+        sendData(payload);
     }
 }
