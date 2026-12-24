@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SensorReading extends Model
 {
@@ -64,7 +65,8 @@ class SensorReading extends Model
         );
     }
 
-    public function alertLogs()
+
+    public function alertLogs(): HasMany
     {
         return $this->hasMany(
             AlertLog::class,
