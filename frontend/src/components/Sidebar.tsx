@@ -1,7 +1,6 @@
-import { ChevronDown, Droplets } from "lucide-react";
+import { Droplets } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { navItems } from "../navigation";
-import { Dot } from "./ui";
 
 export default function Sidebar() {
   return (
@@ -11,8 +10,8 @@ export default function Sidebar() {
           <Droplets size={20} />
         </span>
         <div className="leading-tight">
-          <div className="font-semibold text-white">Aqua</div>
-          <div className="font-semibold text-teal-300">Monitor</div>
+          <div className="font-semibold text-white">Smart Water Level</div>
+          <div className="font-semibold text-teal-300">Monitoring System</div>
           <div className="text-[8px] tracking-[0.2em] text-slate-500">WATER INTELLIGENCE</div>
         </div>
       </div>
@@ -56,7 +55,7 @@ export default function Sidebar() {
 
       <div className="mt-auto">
         <div className="mt-4 px-1 text-[9px] text-slate-600">
-          <div>© 2025 AquaMonitor</div>
+          <div>© 2025 Smart Water Level Monitoring System</div>
           <div className="mt-1">v1.4.2 • System operational</div>
         </div>
       </div>

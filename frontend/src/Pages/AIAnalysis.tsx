@@ -1,133 +1,316 @@
-// src/Pages/AIAnalysis.tsx
-// Page content only: the sidebar and top bar come from AppLayout
-// Needs: recharts, lucide-react (already installed)
-import { useMemo, useState } from "react";
-import type { ComponentType } from "react";
-import {
-  CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis,
-} from "recharts";
-import { Activity, Brain, Clock, FlaskConical, TrendingDown, TriangleAlert } from "lucide-react";
 
-/* ---------- Types ---------- */
-type Horizon = 1 | 3 | 6; // hours to project
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import { createPredictions, getReadings } from "../services/api";
+import type { Prediction, Reading } from "../services/api";
+
+const MIN_READINGS = 10;
+const TREND_WINDOW = 10;
+const STABLE_BAND = 0.5;
+
+type State =
+  | { status: "loading" }
+  | { status: "insufficient"; count: number }
+  | { status: "error"; message: string }
+  | { status: "ready"; readings: Reading[]; predictions: Prediction[] };
 
 interface ChartPoint {
   label: string;
   observed?: number;
-  projection?: number;
+  predicted?: number;
 }
 
-/* ---------- Mock data: replace with real readings later ---------- */
-const SAMPLE_TIMES = ["18:00", "18:45", "19:30", "20:15", "21:00", "21:45", "22:30", "23:15"];
-const SAMPLE_READINGS = [136, 137.5, 141.5, 141, 139.5, 137.5, 135.5, 134]; // cm
-const STEP_HOURS = 0.75; // 45 minutes between samples
-const HORIZONS: Horizon[] = [1, 3, 6];
+const RISK_COLOR: Record<Prediction["predicted_risk"], string> = {
+  Low: "text-teal-300",
+  Medium: "text-amber-300",
+  High: "text-red-400",
+};
 
-/* ---------- Small pieces ---------- */
-interface StatProps {
-  icon: ComponentType<{ size?: number }>;
-  label: string;
-  value: string;
-  unit: string;
-  note: string;
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-GB");
+
+function slopePerMinute(readings: Reading[]): number {
+  const start = Date.parse(readings[0].recorded_at);
+
+  const xs = readings.map(
+    (r) => (Date.parse(r.recorded_at) - start) / 60_000
+  );
+
+  const meanX = xs.reduce((sum, x) => sum + x, 0) / xs.length;
+  const meanY =
+    readings.reduce((sum, r) => sum + r.water_level, 0) /
+    readings.length;
+
+  let top = 0;
+  let bottom = 0;
+
+  readings.forEach((r, i) => {
+    top += (xs[i] - meanX) * (r.water_level - meanY);
+    bottom += (xs[i] - meanX) ** 2;
+  });
+
+  return bottom === 0 ? 0 : top / bottom;
 }
 
-function Stat({ icon: Icon, label, value, unit, note }: StatProps) {
+async function fetchForecast(): Promise<State> {
+  try {
+    // Explicitly request 10 readings
+    const readings = [...(await getReadings(MIN_READINGS))].sort(
+      (a, b) =>
+        Date.parse(a.recorded_at) - Date.parse(b.recorded_at)
+    );
+
+    console.log("Readings received:", readings.length);
+
+    if (readings.length < MIN_READINGS) {
+      return {
+        status: "insufficient",
+        count: readings.length,
+      };
+    }
+
+    // Only generate predictions when enough readings exist
+    const predictions = await createPredictions();
+
+    console.log("Predictions received:", predictions);
+
+    if (predictions.length === 0) {
+      return {
+        status: "insufficient",
+        count: readings.length,
+      };
+    }
+
+    return {
+      status: "ready",
+      readings,
+      predictions,
+    };
+  } catch (e) {
+    console.error("Forecast error:", e);
+
+    return {
+      status: "error",
+      message:
+        e instanceof Error ? e.message : "Something went wrong.",
+    };
+  }
+}
+
+// Prevent duplicate requests from simultaneous mounts
+let inFlight: Promise<State> | null = null;
+
+function loadForecast(): Promise<State> {
+  inFlight ??= fetchForecast().finally(() => {
+    inFlight = null;
+  });
+
+  return inFlight;
+}
+
+function Card({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <div className="rounded-xl border border-[#16303b] bg-[#0c1b25] p-5">
-      <span className="grid h-9 w-9 place-items-center rounded-lg bg-teal-500/10 text-teal-300">
-        <Icon size={18} />
-      </span>
-      <div className="mt-5 text-xs text-slate-300">{label}</div>
-      <div className="mt-2 text-3xl font-semibold text-white">
-        {value}
-        <span className="ml-1.5 text-sm font-normal text-slate-500">{unit}</span>
-      </div>
-      <div className="mt-3 text-[10px] text-slate-500">{note}</div>
+      <h3 className="text-xs text-slate-300">{title}</h3>
+      {children}
     </div>
   );
 }
 
-/* ---------- Page ---------- */
+function Level({ value }: { value: number }) {
+  return (
+    <div className="mt-2 text-3xl font-semibold text-white">
+      {value.toFixed(2)}
+      <span className="ml-1.5 text-sm font-normal text-slate-500">
+        cm
+      </span>
+    </div>
+  );
+}
+
+function Forecast({
+  readings,
+  predictions,
+}: {
+  readings: Reading[];
+  predictions: Prediction[];
+}) {
+  const latest = readings[readings.length - 1];
+  const final = predictions[predictions.length - 1];
+
+  const slope = slopePerMinute(readings.slice(-TREND_WINDOW));
+
+  const trend =
+    Math.abs(slope) < STABLE_BAND
+      ? "Stable"
+      : slope > 0
+        ? "Rising"
+        : "Falling";
+
+  const data: ChartPoint[] = [
+    ...readings.map((r, i) => ({
+      label: clock(r.recorded_at),
+      observed: r.water_level,
+      predicted:
+        i === readings.length - 1
+          ? r.water_level
+          : undefined,
+    })),
+
+    ...predictions.map((p) => ({
+      label: clock(p.predicted_time),
+      predicted: p.predicted_water_level,
+    })),
+  ];
+
+  return (
+    <>
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card title="Latest reading">
+          <Level value={latest.water_level} />
+          <div className="mt-3 text-xs text-slate-400">
+            at {clock(latest.recorded_at)}
+          </div>
+        </Card>
+
+        <Card title="Current trend">
+          <div className="mt-2 text-3xl font-semibold text-white">
+            {trend}
+          </div>
+          <div className="mt-3 text-xs text-slate-400">
+            {slope > 0 ? "+" : ""}
+            {slope.toFixed(2)} cm per minute
+          </div>
+        </Card>
+
+        <Card title="Final prediction">
+          <Level value={final.predicted_water_level} />
+          <div className={`mt-3 text-xs ${RISK_COLOR[final.predicted_risk]}`}>
+            {final.predicted_risk} risk at{" "}
+            {clock(final.predicted_time)}
+          </div>
+        </Card>
+      </div>
+
+      <div className="mt-4 h-[300px] rounded-xl border border-[#16303b] bg-[#0c1b25] p-4">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data}>
+            <CartesianGrid
+              stroke="#1d3a47"
+              strokeDasharray="2 4"
+              vertical={false}
+            />
+
+            <XAxis
+              dataKey="label"
+              tick={{ fill: "#94a3b8", fontSize: 11 }}
+            />
+
+            <YAxis
+              domain={["dataMin - 1", "dataMax + 1"]}
+              tick={{ fill: "#94a3b8", fontSize: 11 }}
+              tickFormatter={(v: number) => v.toFixed(1)}
+            />
+
+            <Tooltip
+              contentStyle={{
+                background: "#0c1b25",
+                border: "1px solid #16303b",
+              }}
+            />
+
+            <Line
+              dataKey="observed"
+              name="Observed (cm)"
+              stroke="#2dd4bf"
+              strokeWidth={2}
+              isAnimationActive={false}
+            />
+
+            <Line
+              dataKey="predicted"
+              name="Predicted (cm)"
+              stroke="#fcd34d"
+              strokeWidth={2}
+              strokeDasharray="4 4"
+              isAnimationActive={false}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </>
+  );
+}
+
 export default function AIAnalysis() {
-  const [horizon, setHorizon] = useState<Horizon>(3);
+  const [state, setState] = useState<State>({
+    status: "loading",
+  });
 
-  // Simple linear illustration: average change across the sample readings
-  const { latest, slopePerHour, data, atHorizon } = useMemo(() => {
-    const last = SAMPLE_READINGS[SAMPLE_READINGS.length - 1];
-    const slope = (last - SAMPLE_READINGS[0]) / ((SAMPLE_READINGS.length - 1) * STEP_HOURS);
+  useEffect(() => {
+    let active = true;
 
-    const points: ChartPoint[] = SAMPLE_TIMES.map((label, i) => ({
-      label,
-      observed: SAMPLE_READINGS[i],
-      // projection starts from the last observed point so the lines connect
-      projection: i === SAMPLE_TIMES.length - 1 ? last : undefined,
-    }));
-    for (let h = 1; h <= horizon; h++) {
-      points.push({ label: `+${h}h`, projection: last + slope * h });
-    }
+    loadForecast().then((next) => {
+      if (active) {
+        setState(next);
+      }
+    });
 
-    return { latest: last, slopePerHour: slope, data: points, atHorizon: last + slope * horizon };
-  }, [horizon]);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="flex-1 px-8 py-8">
-      {/* Heading */}
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="text-[10px] font-semibold tracking-[0.15em] text-slate-400">EXPERIMENTAL · MOCK DATA</div>
-          <h2 className="mt-2 text-2xl font-semibold text-white">AI analysis &amp; prediction</h2>
-          <p className="mt-2 text-xs text-slate-400">Explore an illustrative trend based on sample water-level readings.</p>
-        </div>
-      </div>
+      <h2 className="text-2xl font-semibold text-white">
+        AI analysis &amp; prediction
+      </h2>
 
-      {/* Stat cards */}
-      <div className="mt-4 grid grid-cols-3 gap-4">
-        <Stat icon={Activity} label="Latest sample reading" value={String(latest)} unit="cm" note="Sample sensor data" />
-        <Stat icon={TrendingDown} label="Example trend" value={slopePerHour.toFixed(1)} unit="cm / hour"
-          note={`Based on the last ${SAMPLE_READINGS.length} samples`} />
-        <Stat icon={Clock} label={`Illustrative level in ${horizon}h`} value={atHorizon.toFixed(1)} unit="cm"
-          note="Extrapolation, not a forecast" />
-      </div>
+      <p className="mt-2 text-xs text-slate-400">
+        Water level forecast for the next 90 seconds.
+      </p>
 
-      {/* Chart */}
-      <div className="mt-4 rounded-xl border border-[#16303b] bg-[#0c1b25]">
-        <div className="flex items-start justify-between border-b border-[#16303b] px-5 py-4">
-          <div>
-            <h3 className="text-sm font-semibold text-white">Sample trend projection</h3>
-            <p className="mt-1 text-[11px] text-slate-500">Observed sample readings and a linear illustration</p>
-          </div>
-          <div className="flex rounded-md border border-[#1d3a47] p-0.5 text-[10px]">
-            {HORIZONS.map((h) => (
-              <button key={h} type="button" onClick={() => setHorizon(h)}
-                className={`rounded px-3 py-1.5 ${horizon === h ? "bg-teal-500/20 text-teal-300" : "text-slate-500"}`}>
-                {h}H
-              </button>
-            ))}
-          </div>
-        </div>
+      {state.status === "loading" && (
+        <p role="status" className="mt-4 text-sm text-slate-400">
+          Predicting…
+        </p>
+      )}
 
-        <div className="px-5 py-4">
-          <div className="flex items-center gap-5 text-[11px] text-slate-300">
-            <span className="flex items-center gap-2"><span className="h-0.5 w-3.5 bg-teal-400" /> Sample reading</span>
-            <span className="flex items-center gap-2">
-              <span className="h-0 w-3.5 border-t-2 border-dashed border-amber-300" /> Illustration
-            </span>
-          </div>
-          <div className="mt-3 h-[300px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data} margin={{ left: -10, right: 15, top: 10 }}>
-                <CartesianGrid stroke="#1d3a47" strokeDasharray="2 4" vertical={false} />
-                <XAxis dataKey="label" interval={0} tick={{ fill: "#94a3b8", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis domain={[0, 200]} ticks={[0, 50, 100, 150, 200]} tick={{ fill: "#94a3b8", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Line type="monotone" dataKey="observed" stroke="#2dd4bf" strokeWidth={2} dot={false} isAnimationActive={false} />
-                <Line type="linear" dataKey="projection" stroke="#fcd34d" strokeWidth={2} strokeDasharray="4 4"
-                  dot={{ r: 3, fill: "#fde68a", stroke: "#fcd34d" }} activeDot={{ r: 4 }} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+      {state.status === "insufficient" && (
+        <p role="status" className="mt-4 text-sm text-amber-300">
+          Not enough data. Received {state.count} readings.
+          At least {MIN_READINGS} readings are required.
+        </p>
+      )}
+
+      {state.status === "error" && (
+        <p role="alert" className="mt-4 text-sm text-red-400">
+          {state.message}
+        </p>
+      )}
+
+      {state.status === "ready" && (
+        <Forecast
+          readings={state.readings}
+          predictions={state.predictions}
+        />
+      )}
     </div>
   );
 }
