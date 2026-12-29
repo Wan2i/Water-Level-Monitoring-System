@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AlertNotificationController;
 use App\Http\Controllers\Api\AlertController;
 use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\PredictionController;
@@ -19,3 +20,7 @@ Route::get('/alerts', [AlertController::class, 'index']);
 // AI: reading history is free, generating costs money, so throttle it (5 per minute per IP).
 Route::get('/devices/{device}/predictions', [PredictionController::class, 'index']);
 Route::post('/devices/{device}/predictions', [PredictionController::class, 'store'])->middleware('throttle:5,1');
+
+//Telegram Notification
+Route::post('/alerts/{alertId}/notify', [AlertNotificationController::class, 'send'])->middleware('throttle:5,1');
+Route::get('/alert-notifications', [AlertNotificationController::class, 'sent']);
