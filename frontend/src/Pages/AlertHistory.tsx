@@ -1,7 +1,7 @@
 // src/Pages/AlertHistory.tsx
 // Page content only: the sidebar and top bar come from AppLayout
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Search, Send, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
 
 /* ---------- Types ---------- */
 type Severity = "Critical" | "Warning" | "Normal";
@@ -13,18 +13,19 @@ export interface AlertItem {
   location: string; // e.g. "Reservoir A · AM-2048"
   severity: Severity;
   waterLevel: number; // cm
+  tankDepth: number; // cm, used to calculate the percentage
   triggered: string;
   status: AlertStatus;
 }
 
 /* ---------- Mock data: replace with your backend data later ---------- */
 const MOCK_ALERTS: AlertItem[] = [
-  { id: "ALT-0084", title: "Water level below warning threshold", location: "Reservoir A · AM-2048", severity: "Warning", waterLevel: 58, triggered: "Today, 10:18 AM", status: "Acknowledged" },
-  { id: "ALT-0083", title: "Sensor signal restored", location: "Reservoir B · AM-2049", severity: "Normal", waterLevel: 121, triggered: "Today, 09:42 AM", status: "Resolved" },
-  { id: "ALT-0082", title: "Water level critically low", location: "Reservoir A · AM-2048", severity: "Critical", waterLevel: 32, triggered: "Today, 08:16 AM", status: "Resolved" },
-  { id: "ALT-0081", title: "High water level warning", location: "Reservoir C · AM-2050", severity: "Warning", waterLevel: 174, triggered: "Yesterday, 11:54 PM", status: "Resolved" },
-  { id: "ALT-0080", title: "Water level returned to normal", location: "Reservoir A · AM-2048", severity: "Normal", waterLevel: 104, triggered: "Yesterday, 08:32 PM", status: "Resolved" },
-  { id: "ALT-0079", title: "Ultrasonic reading out of range", location: "Reservoir B · AM-2049", severity: "Warning", waterLevel: 96, triggered: "Yesterday, 06:21 PM", status: "Resolved" },
+  { id: "ALT-0084", title: "Water level below warning threshold", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Warning", waterLevel: 58, triggered: "Today, 10:18 AM", status: "Acknowledged" },
+  { id: "ALT-0083", title: "Sensor signal restored", location: "Reservoir B · AM-2049", tankDepth: 180, severity: "Normal", waterLevel: 121, triggered: "Today, 09:42 AM", status: "Resolved" },
+  { id: "ALT-0082", title: "Water level critically low", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Critical", waterLevel: 32, triggered: "Today, 08:16 AM", status: "Resolved" },
+  { id: "ALT-0081", title: "High water level warning", location: "Reservoir C · AM-2050", tankDepth: 250, severity: "Warning", waterLevel: 174, triggered: "Yesterday, 11:54 PM", status: "Resolved" },
+  { id: "ALT-0080", title: "Water level returned to normal", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Normal", waterLevel: 104, triggered: "Yesterday, 08:32 PM", status: "Resolved" },
+  { id: "ALT-0079", title: "Ultrasonic reading out of range", location: "Reservoir B · AM-2049", tankDepth: 180, severity: "Warning", waterLevel: 96, triggered: "Yesterday, 06:21 PM", status: "Resolved" },
 ];
 
 const SEVERITY_STYLE: Record<Severity, string> = {
@@ -52,6 +53,111 @@ const RESOLUTION: Record<AlertStatus, string> = {
   Acknowledged: "Requires attention",
   Resolved: "No action needed",
 };
+
+/* ---------- Evacuation notification modal ---------- */
+const EVAC_STYLE = {
+  Warning: {
+    badge: "Warning",
+    badgeClass: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+    heading: "Water Level Warning",
+    accent: "text-amber-400",
+    message:
+      "WARNING: Elevated water levels have been detected in your area. Please stay alert and follow instructions from the local authorities.",
+  },
+  Critical: {
+    badge: "Emergency",
+    badgeClass: "border-red-500/40 bg-red-500/10 text-red-400",
+    heading: "Critical Water Level",
+    accent: "text-red-400",
+    message:
+      "WARNING: Critical water levels have been detected in your area. Please prepare to evacuate and follow instructions from the local authorities.",
+  },
+} as const;
+
+function EvacuationModal({ alert, onClose }: { alert: AlertItem; onClose: () => void }) {
+  const style = EVAC_STYLE[alert.severity === "Critical" ? "Critical" : "Warning"];
+  const percent = Math.round((alert.waterLevel / alert.tankDepth) * 100);
+  const [area, setArea] = useState("Flood-prone area / Location A");
+  const [message, setMessage] = useState<string>(style.message);
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const fieldClass =
+    "w-full rounded-lg border bg-[#0a1620] px-3.5 text-sm text-white outline-none placeholder:text-slate-500";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="evac-modal-title"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-[626px] overflow-y-auto rounded-xl border border-[#1d3a47] bg-[#0c1b25] p-7 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 id="evac-modal-title" className="text-base font-semibold text-white">Evacuation Notification</h3>
+          <div className="flex items-center gap-4">
+            <span className={`rounded-full border px-3 py-1.5 text-[10px] font-semibold ${style.badgeClass}`}>
+              {style.badge}
+            </span>
+            <button type="button" onClick={onClose} aria-label="Close" className="text-slate-300 hover:text-white">
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className={`mt-6 flex items-center gap-2 text-sm font-semibold ${style.accent}`}>
+          <TriangleAlert size={18} /> {style.heading}
+        </div>
+        <div className={`mt-2 text-5xl font-bold ${style.accent}`}>{percent}%</div>
+        <div className="mt-2 text-xs text-slate-400">
+          {alert.id} · {alert.title} · {alert.waterLevel} cm
+        </div>
+
+        <h4 className="mt-8 text-sm font-semibold text-white">Prepare evacuation warning</h4>
+
+        <label className="mt-4 block text-xs text-slate-300" htmlFor="evac-area">Affected area</label>
+        <input
+          id="evac-area"
+          autoFocus
+          value={area}
+          onChange={(e) => setArea(e.target.value)}
+          className={`${fieldClass} mt-2 border-teal-400/60 py-3 ring-1 ring-teal-400/30`}
+        />
+
+        <label className="mt-4 block text-xs text-slate-300" htmlFor="evac-message">Notification message</label>
+        <textarea
+          id="evac-message"
+          rows={3}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          className={`${fieldClass} mt-2 resize-y border-[#1d3a47] py-3 leading-relaxed`}
+        />
+
+        <div className="mt-4 text-xs text-slate-400">Recipient group</div>
+        <div className="mt-2 text-sm font-semibold text-white">Residents in affected area</div>
+
+        <button
+          type="button"
+          disabled={sent}
+          onClick={() => setSent(true)}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-[#3a4d5a] bg-[#2b3b47] py-3.5 text-sm font-semibold text-white hover:bg-[#33475a] disabled:cursor-default disabled:text-emerald-300"
+        >
+          {sent ? <Check size={16} /> : <Send size={16} />}
+          {sent ? "Notification recorded" : "Send Evacuation Notification"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /* ---------- Detail modal ---------- */
 function AlertModal({ alert, onClose }: { alert: AlertItem; onClose: () => void }) {
@@ -134,6 +240,7 @@ export default function AlertHistory() {
   const [status, setStatus] = useState<"All" | AlertStatus>("All");
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<AlertItem | null>(null);
+  const [evacuating, setEvacuating] = useState<AlertItem | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -212,7 +319,7 @@ export default function AlertHistory() {
               <th className="py-3.5 font-semibold">Water level</th>
               <th className="py-3.5 font-semibold">Triggered</th>
               <th className="py-3.5 font-semibold">Status</th>
-              <th className="w-12" />
+              <th className="py-3.5 pr-5 font-semibold">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -242,7 +349,24 @@ export default function AlertHistory() {
                   </span>
                 </td>
                 <td className="py-4 pr-5 text-slate-400">
-                  <ChevronRight size={14} />
+                  {a.severity === "Normal" ? (
+                    <ChevronRight size={14} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation(); // don't also open the detail modal
+                        setEvacuating(a);
+                      }}
+                      className={`flex items-center gap-2 whitespace-nowrap rounded-md border px-3.5 py-2 text-[10px] font-semibold ${
+                        a.severity === "Critical"
+                          ? "border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                          : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                      }`}
+                    >
+                      <Send size={13} /> Send evacuation notification
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -256,6 +380,7 @@ export default function AlertHistory() {
       </div>
 
       {selected && <AlertModal alert={selected} onClose={() => setSelected(null)} />}
+      {evacuating && <EvacuationModal alert={evacuating} onClose={() => setEvacuating(null)} />}
     </div>
   );
 }
