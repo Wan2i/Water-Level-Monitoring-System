@@ -46,8 +46,10 @@ const int RAIN_ERROR = 4;
 // 4. CALIBRATION
 // ==========================================
 
-const float D_EMPTY = 13.1;
-const float D_FULL = 9.5;
+const float D_EMPTY = 10.14;
+// previous is 13.1 cm
+const float D_FULL = 7.5;
+// previous is 9.5 cm
 const float TANK_HEIGHT = D_EMPTY - D_FULL;
 
 const float LOW_THRESHOLD = 20.0;
@@ -266,10 +268,10 @@ String generateJSON(float distance, float waterLevel, float waterPercentage,
 
     String timestamp = getTimestamp();
 
-    if (timestamp.length() > 0)
-    {
-        doc["recorded_at"] = timestamp;
-    }
+    // if (timestamp.length() > 0)
+    // {
+    //     doc["recorded_at"] = timestamp;
+    // }
 
     String payload;
     serializeJson(doc, payload);
