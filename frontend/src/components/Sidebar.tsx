@@ -55,14 +55,6 @@ export default function Sidebar() {
       </nav>
 
       <div className="mt-auto">
-        <div className="flex items-center gap-3 rounded-lg border border-[#16303b] bg-[#0c1b25] p-3">
-          <Dot />
-          <div className="flex-1">
-            <div className="text-xs font-semibold text-white">North facility</div>
-            <div className="text-[10px] text-slate-500">3 devices · 2 online</div>
-          </div>
-          <ChevronDown size={14} className="text-slate-500" />
-        </div>
         <div className="mt-4 px-1 text-[9px] text-slate-600">
           <div>© 2025 AquaMonitor</div>
           <div className="mt-1">v1.4.2 • System operational</div>
