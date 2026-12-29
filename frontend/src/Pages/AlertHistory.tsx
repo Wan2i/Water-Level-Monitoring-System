@@ -22,7 +22,7 @@ export interface AlertItem {
 const MOCK_ALERTS: AlertItem[] = [
   { id: "ALT-0084", title: "Water level below warning threshold", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Warning", waterLevel: 58, triggered: "Today, 10:18 AM", status: "Acknowledged" },
   { id: "ALT-0083", title: "Sensor signal restored", location: "Reservoir B · AM-2049", tankDepth: 180, severity: "Normal", waterLevel: 121, triggered: "Today, 09:42 AM", status: "Resolved" },
-  { id: "ALT-0082", title: "Water level critically low", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Critical", waterLevel: 32, triggered: "Today, 08:16 AM", status: "Resolved" },
+  { id: "ALT-0082", title: "Water level critically low", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Critical", waterLevel: 32, triggered: "Today, 08:16 AM", status: "Acknowledged" },
   { id: "ALT-0081", title: "High water level warning", location: "Reservoir C · AM-2050", tankDepth: 250, severity: "Warning", waterLevel: 174, triggered: "Yesterday, 11:54 PM", status: "Resolved" },
   { id: "ALT-0080", title: "Water level returned to normal", location: "Reservoir A · AM-2048", tankDepth: 200, severity: "Normal", waterLevel: 104, triggered: "Yesterday, 08:32 PM", status: "Resolved" },
   { id: "ALT-0079", title: "Ultrasonic reading out of range", location: "Reservoir B · AM-2049", tankDepth: 180, severity: "Warning", waterLevel: 96, triggered: "Yesterday, 06:21 PM", status: "Resolved" },
@@ -74,12 +74,39 @@ const EVAC_STYLE = {
   },
 } as const;
 
-function EvacuationModal({ alert, onClose }: { alert: AlertItem; onClose: () => void }) {
+function EvacuationModal({ alert, onClose, onSent }: { alert: AlertItem; onClose: () => void; onSent: (id: string) => void }) {
   const style = EVAC_STYLE[alert.severity === "Critical" ? "Critical" : "Warning"];
   const percent = Math.round((alert.waterLevel / alert.tankDepth) * 100);
   const [area, setArea] = useState("Flood-prone area / Location A");
   const [message, setMessage] = useState<string>(style.message);
-  const [sent, setSent] = useState(false);
+  //const [sent, setSent] = useState(false); commented for implementing telegram notification
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "duplicate" | "failed">("idle");
+
+  //telegram notification
+  async function handleSend() {
+    if (!window.confirm(`Send this to the Telegram channel?\n\nAlert: ${alert.title}\nArea: ${area}\n\n${message}`)) return;
+
+    setStatus("sending");
+
+    try {
+      const res = await fetch(`/api/alerts/${alert.id}/notify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ area, message }),
+      });
+      setStatus(res.ok ? "sent" : res.status === 409 ? "duplicate" : "failed");
+      if (res.ok) onSent(alert.id);
+    } catch {
+      setStatus("failed");
+    }
+  }
+  const label = {
+    idle: "Send Evacuation Notification",
+    sending: "Sending...",
+    sent: "Sent to Telegram",
+    duplicate: "Already sent or sending",
+    failed: "Failed, try again",
+  }[status];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -147,12 +174,12 @@ function EvacuationModal({ alert, onClose }: { alert: AlertItem; onClose: () => 
 
         <button
           type="button"
-          disabled={sent}
-          onClick={() => setSent(true)}
-          className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-[#3a4d5a] bg-[#2b3b47] py-3.5 text-sm font-semibold text-white hover:bg-[#33475a] disabled:cursor-default disabled:text-emerald-300"
+          disabled={status === "sending" || status === "sent" || status === "duplicate" || !area.trim() || !message.trim()}
+          onClick={handleSend}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-[#3a4d5a] bg-[#2b3b47] py-3.5 text-sm font-semibold text-white hover:bg-[#33475a] disabled:cursor-default disabled:opacity-60"
         >
-          {sent ? <Check size={16} /> : <Send size={16} />}
-          {sent ? "Notification recorded" : "Send Evacuation Notification"}
+          {status === "sent" ? <Check size={16} /> : <Send size={16} />}
+          {label}
         </button>
       </div>
     </div>
@@ -241,6 +268,7 @@ export default function AlertHistory() {
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<AlertItem | null>(null);
   const [evacuating, setEvacuating] = useState<AlertItem | null>(null);
+  const [sentIds, setSentIds] = useState<string[]>([]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -251,6 +279,13 @@ export default function AlertHistory() {
         (!q || `${a.id} ${a.title} ${a.location}`.toLowerCase().includes(q)),
     );
   }, [alerts, query, severity, status]);
+
+  useEffect(() => {
+    fetch("/api/alert-notifications", { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((ids: string[]) => setSentIds((prev) => [...prev, ...ids]))
+      .catch(() => console.error("Could not load sent notifications"));
+  }, []);
 
   return (
     <div className="flex-1 px-8 py-8">
@@ -351,6 +386,12 @@ export default function AlertHistory() {
                 <td className="py-4 pr-5 text-slate-400">
                   {a.severity === "Normal" ? (
                     <ChevronRight size={14} />
+                  ) : sentIds.includes(a.id) ? (
+                    <span className="flex items-center gap-2 text-[10px] font-semibold text-emerald-400">
+                      <Check size={13} /> Sent
+                    </span>
+                  ) : a.status === "Resolved" ? (
+                    <span className="text-[10px] text-slate-500">No action needed</span>
                   ) : (
                     <button
                       type="button"
@@ -380,7 +421,7 @@ export default function AlertHistory() {
       </div>
 
       {selected && <AlertModal alert={selected} onClose={() => setSelected(null)} />}
-      {evacuating && <EvacuationModal alert={evacuating} onClose={() => setEvacuating(null)} />}
+      {evacuating && <EvacuationModal alert={evacuating} onClose={() => setEvacuating(null)} onSent={(id) => setSentIds((prev) => [...prev, id])} />}
     </div>
   );
 }
