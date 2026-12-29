@@ -1,12 +1,17 @@
 // src/Pages/AlertHistory.tsx
 // Page content only: the sidebar and top bar come from AppLayout
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, RefreshCw, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
-import { getAlertPage, getDevices } from "../services/api";
+import { useEffect, useState, type FormEvent } from "react";
+import { useOutletContext } from "react-router-dom";
+import {
+  Check, ChevronDown, ChevronRight, RefreshCw, Search, Send, SlidersHorizontal, TriangleAlert, X,
+} from "lucide-react";
+import { getAlertPage, getDevices, getSentAlertIds, sendAlertNotification } from "../services/api";
 import type { Alert, Device, PaginationMeta } from "../services/api";
+import type { AppLayoutOutletContext } from "../layouts/AppLayout";
 
 type Severity = "Critical" | "Warning" | "Unknown";
 type SeverityFilter = "All" | Exclude<Severity, "Unknown">;
+type AlertStatus = "Acknowledged" | "Resolved";
 
 const PAGE_SIZE = 10;
 
@@ -16,8 +21,32 @@ const SEVERITY_STYLE: Record<Severity, string> = {
   Unknown: "border-slate-500/40 bg-slate-500/10 text-slate-300",
 };
 
+const STATUS_STYLE: Record<AlertStatus, { text: string; dot: string }> = {
+  Acknowledged: { text: "text-amber-400", dot: "bg-amber-400" },
+  Resolved: { text: "text-emerald-400", dot: "bg-emerald-400" },
+};
+
 const selectClass =
   "appearance-none rounded-lg border border-[#1d3a47] bg-[#0a1620] py-2.5 pl-3 pr-9 text-xs text-slate-200 outline-none focus:border-teal-500/50";
+
+const EVAC_STYLE = {
+  Warning: {
+    badge: "Warning",
+    badgeClass: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+    heading: "Water Level Warning",
+    accent: "text-amber-400",
+    message:
+      "WARNING: Elevated water levels have been detected. Please stay alert and follow instructions from local authorities.",
+  },
+  Critical: {
+    badge: "Emergency",
+    badgeClass: "border-red-500/40 bg-red-500/10 text-red-400",
+    heading: "Critical Water Level",
+    accent: "text-red-400",
+    message:
+      "WARNING: Critical water levels have been detected. Please prepare to evacuate and follow instructions from local authorities.",
+  },
+} as const;
 
 function getSeverity(value: string | null): Severity {
   return value === "Critical" || value === "Warning" ? value : "Unknown";
@@ -33,6 +62,10 @@ function formatDateTime(value: string): string {
     timeStyle: "short",
   }).format(new Date(value));
 }
+
+const Dot = ({ color = "bg-emerald-400" }: { color?: string }) => (
+  <span className={`inline-block h-1.5 w-1.5 rounded-full ${color}`} />
+);
 
 function AlertModal({ alert, onClose }: { alert: Alert; onClose: () => void }) {
   const severity = getSeverity(alert.severity);
@@ -109,20 +142,162 @@ function AlertModal({ alert, onClose }: { alert: Alert; onClose: () => void }) {
   );
 }
 
+function EvacuationModal({
+  alert,
+  initialArea,
+  onSent,
+  onClose,
+}: {
+  alert: Alert;
+  initialArea: string;
+  onSent: (alertId: number) => void;
+  onClose: () => void;
+}) {
+  const alertSeverity = getSeverity(alert.severity) === "Critical" ? "Critical" : "Warning";
+  const style = EVAC_STYLE[alertSeverity];
+  const [area, setArea] = useState(initialArea);
+  const [message, setMessage] = useState<string>(style.message);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !sending) onClose();
+    };
+
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, sending]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSending(true);
+    setError(null);
+
+    try {
+      await sendAlertNotification(alert.id, {
+        area: area.trim(),
+        message: message.trim(),
+      });
+      setSent(true);
+      onSent(alert.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not send the notification.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const fieldClass =
+    "w-full rounded-lg border bg-[#0a1620] px-3.5 text-sm text-white outline-none placeholder:text-slate-500";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-[2px]"
+      onClick={() => !sending && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="evac-modal-title"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-[626px] overflow-y-auto rounded-xl border border-[#1d3a47] bg-[#0c1b25] p-7 shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 id="evac-modal-title" className="text-base font-semibold text-white">Evacuation Notification</h3>
+          <div className="flex items-center gap-4">
+            <span className={`rounded-full border px-3 py-1.5 text-[10px] font-semibold ${style.badgeClass}`}>
+              {style.badge}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={sending}
+              aria-label="Close"
+              className="text-slate-300 hover:text-white disabled:opacity-50"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className={`mt-6 flex items-center gap-2 text-sm font-semibold ${style.accent}`}>
+          <TriangleAlert size={18} /> {style.heading}
+        </div>
+        <div className={`mt-2 text-4xl font-bold ${style.accent}`}>{alert.water_level} cm</div>
+        <div className="mt-2 text-xs text-slate-400">
+          {formatAlertId(alert.id)} · {alert.device_name ?? `Device #${alert.device_id}`} · {formatDateTime(alert.triggered_at)}
+        </div>
+
+        <form onSubmit={submit}>
+          <h4 className="mt-8 text-sm font-semibold text-white">Prepare evacuation warning</h4>
+
+          <label className="mt-4 block text-xs text-slate-300" htmlFor="evac-area">Affected area</label>
+          <input
+            id="evac-area"
+            autoFocus
+            required
+            maxLength={200}
+            value={area}
+            onChange={(event) => setArea(event.target.value)}
+            className={`${fieldClass} mt-2 border-teal-400/60 py-3 ring-1 ring-teal-400/30`}
+          />
+
+          <label className="mt-4 block text-xs text-slate-300" htmlFor="evac-message">Notification message</label>
+          <textarea
+            id="evac-message"
+            rows={3}
+            required
+            maxLength={3500}
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            className={`${fieldClass} mt-2 resize-y border-[#1d3a47] py-3 leading-relaxed`}
+          />
+
+          <div className="mt-4 text-xs text-slate-400">Recipient</div>
+          <div className="mt-2 text-sm font-semibold text-white">Configured Telegram chat</div>
+
+          {error && <p role="alert" className="mt-4 text-xs text-red-400">{error}</p>}
+          {sent && (
+            <p role="status" className="mt-4 text-xs text-emerald-400">
+              Evacuation notification sent.
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={sending || sent}
+            className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-[#3a4d5a] bg-[#2b3b47] py-3.5 text-sm font-semibold text-white hover:bg-[#33475a] disabled:cursor-default disabled:text-emerald-300"
+          >
+            {sent ? <Check size={16} /> : <Send size={16} />}
+            {sending ? "Sending…" : sent ? "Notification sent" : "Send Evacuation Notification"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function AlertHistory() {
+  const { refreshAcknowledgedAlertCount } = useOutletContext<AppLayoutOutletContext>();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [sentAlertIds, setSentAlertIds] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
   const [severity, setSeverity] = useState<SeverityFilter>("All");
   const [deviceId, setDeviceId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<Alert | null>(null);
+  const [evacuating, setEvacuating] = useState<Alert | null>(null);
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [alertsLoading, setAlertsLoading] = useState(true);
+  const [notificationStatusLoading, setNotificationStatusLoading] = useState(true);
   const [devicesError, setDevicesError] = useState<string | null>(null);
   const [alertsError, setAlertsError] = useState<string | null>(null);
+  const [notificationStatusError, setNotificationStatusError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -147,6 +322,32 @@ export default function AlertHistory() {
       })
       .finally(() => {
         if (active) setDevicesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+
+    getSentAlertIds()
+      .then((ids) => {
+        if (!active) return;
+
+        setSentAlertIds(new Set(ids));
+        setNotificationStatusError(null);
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setNotificationStatusError(
+            cause instanceof Error ? cause.message : "Could not load notification statuses."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setNotificationStatusLoading(false);
       });
 
     return () => {
@@ -190,9 +391,16 @@ export default function AlertHistory() {
   const refresh = () => {
     setDevicesLoading(true);
     setAlertsLoading(true);
+    setNotificationStatusLoading(true);
     setDevicesError(null);
     setAlertsError(null);
+    setNotificationStatusError(null);
     setRefreshKey((key) => key + 1);
+  };
+
+  const markAlertResolved = (alertId: number) => {
+    setSentAlertIds((current) => new Set(current).add(alertId));
+    void refreshAcknowledgedAlertCount();
   };
 
   const updateQuery = (value: string) => {
@@ -227,9 +435,6 @@ export default function AlertHistory() {
     setAlertsError(null);
   };
 
-  const currentPage = meta?.current_page ?? page;
-  const lastPage = meta?.last_page ?? 1;
-
   return (
     <div className="flex-1 px-8 py-8">
       <div className="flex items-start justify-between">
@@ -244,7 +449,7 @@ export default function AlertHistory() {
           <button
             type="button"
             onClick={refresh}
-            disabled={devicesLoading || alertsLoading}
+            disabled={devicesLoading || alertsLoading || notificationStatusLoading}
             aria-label="Refresh alerts"
             className="rounded-lg border border-[#1d3a47] bg-[#0c1b25] p-2 text-slate-200 hover:bg-white/5 disabled:opacity-50"
           >
@@ -263,6 +468,11 @@ export default function AlertHistory() {
           <p role="alert">{alertsError}</p>
           <button type="button" className="text-xs underline" onClick={refresh}>Retry</button>
         </div>
+      )}
+      {notificationStatusError && (
+        <p role="alert" className="mt-4 text-xs text-amber-300">
+          Could not verify notification status: {notificationStatusError} You can still try to send; the server will reject notifications that were already sent.
+        </p>
       )}
 
       <div className="mt-6 rounded-xl border border-[#16303b] bg-[#0c1b25]">
@@ -330,12 +540,16 @@ export default function AlertHistory() {
                 <th className="py-3.5 font-semibold">Severity</th>
                 <th className="py-3.5 font-semibold">Water level</th>
                 <th className="py-3.5 font-semibold">Triggered</th>
-                <th className="py-3.5 pr-5 font-semibold">Details</th>
+                <th className="py-3.5 font-semibold">Status</th>
+                <th className="py-3.5 pr-5 font-semibold">Action</th>
               </tr>
             </thead>
             <tbody>
               {!alertsLoading && alerts.map((alert) => {
                 const severityValue = getSeverity(alert.severity);
+                const canNotify = severityValue === "Critical" || severityValue === "Warning";
+                const resolved = sentAlertIds.has(alert.id);
+                const alertStatus: AlertStatus = resolved ? "Resolved" : "Acknowledged";
 
                 return (
                   <tr
@@ -365,32 +579,64 @@ export default function AlertHistory() {
                     </td>
                     <td className="py-4 text-slate-300">{alert.water_level} cm</td>
                     <td className="py-4 text-slate-300">{formatDateTime(alert.triggered_at)}</td>
+                    <td className="py-4">
+                      <span className={`flex items-center gap-2 text-[10px] font-semibold ${STATUS_STYLE[alertStatus].text}`}>
+                        {alertStatus === "Resolved"
+                          ? <Check size={13} />
+                          : <Dot color={STATUS_STYLE[alertStatus].dot} />}
+                        {alertStatus}
+                      </span>
+                    </td>
                     <td className="py-4 pr-5 text-slate-400">
-                      <button
-                        type="button"
-                        aria-label={`View ${formatAlertId(alert.id)} details`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelected(alert);
-                        }}
-                        className="rounded p-1 hover:bg-white/10 hover:text-white"
-                      >
-                        <ChevronRight size={14} />
-                      </button>
+                      {resolved ? (
+                        <Check
+                          size={16}
+                          aria-label="Notification sent"
+                          className="text-emerald-400"
+                        />
+                      ) : canNotify ? (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelected(null);
+                            setEvacuating(alert);
+                          }}
+                          className={`flex items-center gap-2 whitespace-nowrap rounded-md border px-3.5 py-2 text-[10px] font-semibold ${
+                            severityValue === "Critical"
+                              ? "border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                              : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                          }`}
+                        >
+                          <Send size={13} /> Send evacuation notification
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`View ${formatAlertId(alert.id)} details`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelected(alert);
+                          }}
+                          className="rounded p-1 hover:bg-white/10 hover:text-white"
+                        >
+                          <ChevronRight size={14} />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
               })}
               {alertsLoading && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={7} className="px-5 py-10 text-center text-slate-400">
                     Loading alerts…
                   </td>
                 </tr>
               )}
               {!alertsLoading && alerts.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-500">
+                  <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
                     No alerts match your filters.
                   </td>
                 </tr>
@@ -407,19 +653,19 @@ export default function AlertHistory() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={currentPage <= 1 || alertsLoading}
-                onClick={() => updatePage(currentPage - 1)}
+                disabled={meta.current_page <= 1 || alertsLoading}
+                onClick={() => updatePage(meta.current_page - 1)}
                 className="rounded border border-[#1d3a47] px-3 py-1.5 text-[10px] text-slate-300 disabled:opacity-40"
               >
                 Previous
               </button>
               <span className="text-[10px] text-slate-400">
-                Page {currentPage} of {lastPage}
+                Page {meta.current_page} of {meta.last_page}
               </span>
               <button
                 type="button"
-                disabled={currentPage >= lastPage || alertsLoading}
-                onClick={() => updatePage(currentPage + 1)}
+                disabled={meta.current_page >= meta.last_page || alertsLoading}
+                onClick={() => updatePage(meta.current_page + 1)}
                 className="rounded border border-[#1d3a47] px-3 py-1.5 text-[10px] text-slate-300 disabled:opacity-40"
               >
                 Next
@@ -430,6 +676,18 @@ export default function AlertHistory() {
       </div>
 
       {selected && <AlertModal alert={selected} onClose={() => setSelected(null)} />}
+      {evacuating && (
+        <EvacuationModal
+          alert={evacuating}
+          initialArea={
+            devices.find((device) => device.id === evacuating.device_id)?.location_name
+            ?? evacuating.device_name
+            ?? `Device #${evacuating.device_id}`
+          }
+          onSent={markAlertResolved}
+          onClose={() => setEvacuating(null)}
+        />
+      )}
     </div>
   );
 }

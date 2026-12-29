@@ -58,6 +58,11 @@ export interface AlertQuery {
     search?: string;
 }
 
+export interface AlertNotificationRequest {
+    area: string;
+    message: string;
+}
+
 export interface PaginationMeta {
     current_page: number;
     last_page: number;
@@ -133,6 +138,55 @@ export const getAlertPage = (query: AlertQuery = {}) => {
     if (query.search?.trim()) params.set("search", query.search.trim());
 
     return requestPaginated<Alert>(`/alerts?${params}`);
+};
+
+export const sendAlertNotification = async (
+    alertId: number,
+    payload: AlertNotificationRequest,
+): Promise<void> => {
+    const res = await fetch(`${API_URL}/alerts/${alertId}/notify`, {
+        method: "POST",
+        headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => null);
+
+    if (!res.ok) throw new Error(body?.message ?? `Notification request failed (${res.status})`);
+    if (body?.sent !== true) throw new Error("The evacuation notification was not sent.");
+};
+
+export const getSentAlertIds = async (): Promise<number[]> => {
+    const res = await fetch(`${API_URL}/alert-notifications`, {
+        headers: { Accept: "application/json" },
+    });
+    const body = await res.json().catch(() => null);
+
+    if (!res.ok) throw new Error(body?.message ?? `Request failed (${res.status})`);
+    if (!Array.isArray(body)) throw new Error("The server returned an invalid notification status response.");
+
+    const alertIds = body.map(Number);
+    if (alertIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+        throw new Error("The server returned an invalid alert identifier.");
+    }
+
+    return alertIds;
+};
+
+export const getAcknowledgedAlertCount = async (): Promise<number> => {
+    const res = await fetch(`${API_URL}/alert-notifications/acknowledged-count`, {
+        headers: { Accept: "application/json" },
+    });
+    const body = await res.json().catch(() => null);
+
+    if (!res.ok) throw new Error(body?.message ?? `Request failed (${res.status})`);
+    if (!Number.isSafeInteger(body?.count) || body.count < 0) {
+        throw new Error("The server returned an invalid acknowledged alert count.");
+    }
+
+    return body.count;
 };
 
 export const createPredictions = () =>
