@@ -11,8 +11,7 @@ export interface NavItem {
 export const navItems: NavItem[] = [
   { label: "Dashboard", icon: LayoutDashboard, path: "/" },
   { label: "Analytics", icon: Activity, path: "/analytics" },
-  { label: "Alert history", icon: TriangleAlert, badge: 2 },
-  { label: "Devices", icon: Radio },
-  { label: "Evacuation map", icon: MapPin },
-  { label: "AI analysis", icon: Brain },
+  { label: "Alert history", icon: TriangleAlert, path: "/alert-history", badge: 2 },
+  { label: "Devices", icon: Radio, path: "/devices" },
+  { label: "AI analysis", icon: Brain, path: "/ai-analysis" },
 ];
