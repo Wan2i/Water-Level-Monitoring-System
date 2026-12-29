@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   TriangleAlert, Radio, Droplets, ShieldCheck, Gauge, Wifi, ChevronDown, RefreshCw, Waves, Zap, MoreHorizontal,
+  TrendingUp, TrendingDown,
 } from "lucide-react";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer,
@@ -354,7 +355,7 @@ export default function Dashboard() {
           footer={levelChange === null
             ? <span>Not enough history to calculate change</span>
             : <span className={`font-semibold ${levelChange >= 0 ? "text-emerald-400" : "text-amber-300"}`}>
-              {levelChange >= 0 ? "↗" : "↘"} {Math.abs(levelChange).toFixed(1)}%
+              {levelChange >= 0 ? <TrendingUp size={14} /> : <TrendingDown size={14} />} {Math.abs(levelChange).toFixed(1)}%
               <span className="font-normal text-slate-500"> vs. start of selected period</span>
             </span>} />
         <StatCard label="Tank status" value={measurementStatus} icon={ShieldCheck} tone={statusTone}

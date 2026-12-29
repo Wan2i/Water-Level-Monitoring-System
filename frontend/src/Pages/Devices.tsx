@@ -1,7 +1,7 @@
 // src/Pages/Devices.tsx
 // Page content only: the sidebar and top bar come from AppLayout
 import { useEffect, useState } from "react";
-import { Plus, Radio } from "lucide-react";
+import { Radio } from "lucide-react";
 import { getDevices } from "../services/api";
 import type { Device } from "../services/api";
 

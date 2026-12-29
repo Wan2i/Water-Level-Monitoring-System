@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -36,7 +37,11 @@ const RISK_COLOR: Record<Prediction["predicted_risk"], string> = {
 };
 
 const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-GB");
+  new Date(iso).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 
 function slopePerMinute(readings: Reading[]): number {
   const start = Date.parse(readings[0].recorded_at);
@@ -207,8 +212,12 @@ function Forecast({
         </Card>
       </div>
 
-      <div className="mt-4 h-[300px] rounded-xl border border-[#16303b] bg-[#0c1b25] p-4">
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="mt-4 rounded-xl border border-[#16303b] bg-[#0c1b25] p-4">
+        <h3 className="mb-2 text-sm font-semibold text-white">
+          Water Level Trend &amp; Forecast
+        </h3>
+        <div className="h-[270px]">
+          <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data}>
             <CartesianGrid
               stroke="#1d3a47"
@@ -218,13 +227,48 @@ function Forecast({
 
             <XAxis
               dataKey="label"
+              label={{
+                value: "Time",
+                position: "insideBottom",
+                offset: -3,
+                fill: "#94a3b8",
+                fontSize: 11,
+              }}
               tick={{ fill: "#94a3b8", fontSize: 11 }}
+              height={36}
             />
 
             <YAxis
-              domain={["dataMin - 1", "dataMax + 1"]}
+              domain={[0, 13.1]}
+              ticks={[0, 3.3, 6.6, 9.8, 13.1]}
+              allowDataOverflow
+              label={{
+                value: "Tank level (cm)",
+                angle: -90,
+                position: "insideLeft",
+                fill: "#94a3b8",
+                fontSize: 11,
+              }}
               tick={{ fill: "#94a3b8", fontSize: 11 }}
               tickFormatter={(v: number) => v.toFixed(1)}
+            />
+
+            <Legend
+              verticalAlign="top"
+              align="right"
+              height={24}
+              content={() => (
+                <div className="flex justify-end gap-4 pr-3 text-[10px] text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-4 border-t-2 border-blue-500" />
+                    Record data
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-4 border-t-2 border-dotted border-yellow-300" />
+                    Prediction
+                  </span>
+                </div>
+              )}
             />
 
             <Tooltip
@@ -236,22 +280,24 @@ function Forecast({
 
             <Line
               dataKey="observed"
-              name="Observed (cm)"
-              stroke="#2dd4bf"
+              name="Record data (cm)"
+              stroke="#3b82f6"
               strokeWidth={2}
               isAnimationActive={false}
             />
 
             <Line
               dataKey="predicted"
-              name="Predicted (cm)"
+              name="Prediction (cm)"
               stroke="#fcd34d"
               strokeWidth={2}
-              strokeDasharray="4 4"
+              strokeDasharray="1 4"
+              strokeLinecap="round"
               isAnimationActive={false}
             />
           </LineChart>
-        </ResponsiveContainer>
+          </ResponsiveContainer>
+        </div>
       </div>
     </>
   );
