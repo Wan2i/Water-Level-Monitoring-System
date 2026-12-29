@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AlertLog;
 use App\Models\AlertNotification;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -12,7 +14,7 @@ class AlertNotificationController extends Controller
     public function send(Request $request, string $alertId)
     {
         // Change this to match how your project identifies admins
-        //abort_unless($request->user(), 403);
+        // abort_unless($request->user(), 403);
 
         $data = $request->validate([
             'area' => 'required|string|max:200',
@@ -47,7 +49,22 @@ class AlertNotificationController extends Controller
 
         return response()->json(['sent' => $ok], $ok ? 200 : 502);
     }
-    public function sent(){
+
+    public function sent()
+    {
         return AlertNotification::where('status', 'sent')->pluck('alert_id');
+    }
+
+    public function acknowledgedCount(): JsonResponse
+    {
+        $sentAlertIds = AlertNotification::query()
+            ->where('status', 'sent')
+            ->select('alert_id');
+
+        $count = AlertLog::query()
+            ->whereNotIn('al_id', $sentAlertIds)
+            ->count();
+
+        return response()->json(['count' => $count]);
     }
 }

@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Controllers\Api\AlertNotificationController;
 use App\Http\Controllers\Api\AlertController;
+use App\Http\Controllers\Api\AlertNotificationController;
 use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\PredictionController;
 use App\Http\Controllers\Api\ReadingController;
@@ -21,6 +21,7 @@ Route::get('/alerts', [AlertController::class, 'index']);
 Route::get('/devices/{device}/predictions', [PredictionController::class, 'index']);
 Route::post('/devices/{device}/predictions', [PredictionController::class, 'store'])->middleware('throttle:5,1');
 
-//Telegram Notification
+// Telegram Notification
 Route::post('/alerts/{alertId}/notify', [AlertNotificationController::class, 'send'])->middleware('throttle:5,1');
 Route::get('/alert-notifications', [AlertNotificationController::class, 'sent']);
+Route::get('/alert-notifications/acknowledged-count', [AlertNotificationController::class, 'acknowledgedCount']);

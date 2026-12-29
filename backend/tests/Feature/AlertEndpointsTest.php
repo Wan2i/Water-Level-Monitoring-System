@@ -32,6 +32,12 @@ class AlertEndpointsTest extends TestCase
             $table->decimal('water_level', 8, 2);
             $table->timestamp('triggered_at');
         });
+
+        Schema::create('alert_notifications', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('alert_id')->unique();
+            $table->string('status')->default('pending');
+        });
     }
 
     public function test_alert_history_filters_and_paginates_results(): void
@@ -82,5 +88,41 @@ class AlertEndpointsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.id', 1)
             ->assertJsonPath('meta.current_page', 2);
+    }
+
+    public function test_acknowledged_alert_count_excludes_sent_notifications_only(): void
+    {
+        DB::table('alert_logs')->insert([
+            [
+                'al_id' => 1,
+                'device_id' => 1,
+                'severity_id' => 1,
+                'water_level' => 95,
+                'triggered_at' => now()->subHour(),
+            ],
+            [
+                'al_id' => 2,
+                'device_id' => 1,
+                'severity_id' => 1,
+                'water_level' => 98,
+                'triggered_at' => now()->subMinutes(20),
+            ],
+            [
+                'al_id' => 3,
+                'device_id' => 1,
+                'severity_id' => 2,
+                'water_level' => 80,
+                'triggered_at' => now()->subMinutes(10),
+            ],
+        ]);
+
+        DB::table('alert_notifications')->insert([
+            ['alert_id' => '2', 'status' => 'sent'],
+            ['alert_id' => '3', 'status' => 'failed'],
+        ]);
+
+        $this->getJson('/api/alert-notifications/acknowledged-count')
+            ->assertOk()
+            ->assertJsonPath('count', 2);
     }
 }

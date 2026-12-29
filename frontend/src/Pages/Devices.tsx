@@ -117,12 +117,13 @@ export default function Devices() {
           <h2 className="text-2xl font-semibold text-white">Device management</h2>
           <p className="mt-2 text-xs text-slate-400">Monitor connected hardware across your facilities.</p>
         </div>
-        <button
+        {/*  TODO: Add device button (currently commented out) */}
+        {/* <button
           type="button"
           className="flex items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2.5 text-xs font-semibold text-[#06222a] hover:bg-cyan-300"
         >
           <Plus size={14} strokeWidth={3} /> Add device
-        </button>
+        </button> */}
       </div>
 
       {loading && (

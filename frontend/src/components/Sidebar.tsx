@@ -2,7 +2,11 @@ import { Droplets } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { navItems } from "../navigation";
 
-export default function Sidebar() {
+export default function Sidebar({
+  acknowledgedCount,
+}: {
+  acknowledgedCount: number | null | undefined;
+}) {
   return (
     <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col border-r border-[#16303b] bg-[#09171f] p-4">
       <div className="flex items-center gap-3 px-2 py-3">
@@ -19,13 +23,27 @@ export default function Sidebar() {
       <div className="mb-3 mt-8 px-3 text-[10px] tracking-[0.2em] text-slate-500">WORKSPACE</div>
       <nav className="space-y-1">
         {navItems.map(({ label, icon: Icon, badge, path }) => {
+          const displayedBadge = label === "Alert history" ? acknowledgedCount : badge;
           const content = (
             <>
               <Icon size={18} />
               <span className="flex-1">{label}</span>
-              {badge && (
-                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300">{badge}</span>
-              )}
+              {displayedBadge === null ? (
+                <span
+                  title="Acknowledged alert count unavailable"
+                  aria-label="Acknowledged alert count unavailable"
+                  className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300"
+                >
+                  !
+                </span>
+              ) : displayedBadge !== undefined && displayedBadge > 0 ? (
+                <span
+                  aria-label={`${displayedBadge} acknowledged alerts`}
+                  className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300"
+                >
+                  {displayedBadge}
+                </span>
+              ) : null}
             </>
           );
           const base = "flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm";
