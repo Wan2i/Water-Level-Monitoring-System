@@ -1,11 +1,18 @@
-import { useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import AppLayout from "./layouts/AppLayout";
+import Analytics from "./Pages/Analytics";
 import Dashboard from "./Pages/Dashboard";
-import Analytics from "./Analytics";
 
 export default function App() {
-  const [page, setPage] = useState("Dashboard");
-
-  if (page === "Analytics")
-    return <Analytics onNavigate={() => setPage("Dashboard")} />;
-  return <Dashboard onNavigate={() => setPage("Analytics")} />;
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route index element={<Dashboard />} />
+          <Route path="analytics" element={<Analytics />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
 }
