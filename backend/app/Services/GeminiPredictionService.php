@@ -7,81 +7,83 @@ use App\Models\PredictionResult;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class GeminiPredictionService
 {
+    private const HISTORY = 6;
+    private const STEP_SECONDS = 30;
+    private const STEPS = 3;
+
     /**
      * @throws \Illuminate\Http\Client\ConnectionException
      * @throws \Illuminate\Http\Client\RequestException
      */
-    public function predict(Device $device): PredictionResult
+    public function predict(Device $device): Collection
     {
         $apiKey = config('services.gemini.key')
             ?? throw new RuntimeException('GEMINI_API_KEY is not configured.');
 
+        // Newest 6, then flipped to oldest-first
         $readings = $device->sensorReadings()
-            ->with('rainCondition')
-            ->where('recorded_at', '>=', now()->subMinutes(config('water.prediction_window_minutes')))
-            ->orderBy('recorded_at')
-            ->get()
-            ->values();
+            ->where('recorded_at', '>=', now()->subMinutes(4))
+            ->where('recorded_at', '<=', now()->addSeconds(5))
+            ->orderByDesc('recorded_at')
+            ->limit(self::HISTORY)
+            ->get()->reverse()->values();
 
-        if ($readings->count() < 5) {
+        if ($readings->count() < self::HISTORY
+            || $readings->last()->recorded_at->lt(now()->subMinute())) {
+            throw ValidationException::withMessages(['device' => 'Not enough fresh readings.']);
+        }
+
+        $span = $readings->last()->recorded_at->getTimestamp()
+            - $readings->first()->recorded_at->getTimestamp();
+
+        if ($span > 190) {
             throw ValidationException::withMessages([
-                'device' => 'Not enough recent readings to make a prediction.',
+                'device' => 'Readings have a gap. Waiting for continuous data.',
             ]);
         }
 
-        // Compute the trend ourselves. An LLM guessing arithmetic is the weakest
-        // link in this chain, so give it the facts and let it judge risk.
-        $first = $readings->first();
-        $last = $readings->last();
-        $minutes = max(1, abs($first->recorded_at->diffInSeconds($last->recorded_at)) / 60);
-        $ratePerMinute = ((float) $last->water_level - (float) $first->water_level) / $minutes;
+        $anchor = $readings->last()->recorded_at;
 
-        // Cap the prompt at ~30 points.
-        $step = max(1, intdiv($readings->count(), 30));
-        $series = $readings
-            ->filter(fn ($r, $i) => $i % $step === 0)
-            ->map(fn ($r) => [
-                'time'      => $r->recorded_at->format('H:i:s'),
-                'level_cm'  => (float) $r->water_level,
-                'percent'   => (float) $r->water_level_percent,
-                'rain'      => $r->rainCondition?->description,
-            ])
-            ->values()
-            ->all();
+        $series = $readings->map(fn ($r) => [
+            'seconds'  => $r->recorded_at->getTimestamp() - $anchor->getTimestamp(),
+            'level_cm' => (float) $r->water_level,
+            'percent'  => (float) $r->water_level_percent,
+        ])->all();
 
         $prompt = implode("\n", [
-            'You are a flood early-warning analyst for a water monitoring system.',
-            "Installation: {$device->installType?->type}, location: {$device->location_name}.",
-            sprintf('Current level: %.2f cm (%.1f%%). Trend: %+.3f cm/min over %d minutes.',
-                (float) $last->water_level, (float) $last->water_level_percent, $ratePerMinute, (int) $minutes),
-            sprintf('Warning threshold: %.0f%%, critical threshold: %.0f%%.',
+            'You are a flood early-warning analyst.',
+            'Readings, oldest first (seconds relative to the latest): ' . json_encode($series),
+            sprintf('Warning at %.0f%%, critical at %.0f%%.',
                 config('water.level.warning_percent'), config('water.level.critical_percent')),
-            'Recent readings (oldest first): ' . json_encode($series),
-            'Predict the water level (cm) some minutes from now, between 5 and 120 minutes ahead,',
-            'and classify the flood risk as Low, Medium or High.',
+            'Return exactly 3 predictions, in order, for +30, +60 and +90 seconds.',
         ]);
 
         $model = config('services.gemini.model');
 
         $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
-            ->timeout(20)
-            ->retry(2, 500)
+            ->timeout(25)
             ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
                 'contents' => [['parts' => [['text' => $prompt]]]],
                 'generationConfig' => [
                     'responseMimeType' => 'application/json',
                     'responseSchema' => [
-                        'type' => 'OBJECT',
-                        'properties' => [
-                            'predicted_water_level_cm' => ['type' => 'NUMBER'],
-                            'minutes_ahead'            => ['type' => 'INTEGER'],
-                            'risk'                     => ['type' => 'STRING', 'enum' => ['Low', 'Medium', 'High']],
+                        'type' => 'ARRAY',
+                        'minItems' => self::STEPS,
+                        'maxItems' => self::STEPS,
+                        'items' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'level_cm' => ['type' => 'NUMBER'],
+                                'risk'     => ['type' => 'STRING', 'enum' => ['Low', 'Medium', 'High']],
+                            ],
+                            'required' => ['level_cm', 'risk'],
                         ],
-                        'required' => ['predicted_water_level_cm', 'minutes_ahead', 'risk'],
                     ],
                 ],
             ])
@@ -89,19 +91,26 @@ final class GeminiPredictionService
 
         $payload = json_decode((string) $response->json('candidates.0.content.parts.0.text'), true);
 
-        // Never trust model output. Validate it like any other external input.
-        $validated = Validator::make(is_array($payload) ? $payload : [], [
-            'predicted_water_level_cm' => ['required', 'numeric', 'min:0'],
-            'minutes_ahead'            => ['required', 'integer', 'between:1,240'],
-            'risk'                     => ['required', 'in:Low,Medium,High'],
+        // Never trust model output
+        $valid = Validator::make(['items' => $payload], [
+            'items'            => ['required', 'array', 'list', 'size:' . self::STEPS],
+            'items.*.level_cm' => ['required', 'numeric', 'min:0'],
+            'items.*.risk'     => ['required', 'in:Low,Medium,High'],
         ])->validate();
 
-        return PredictionResult::create([
-            'device_id'             => $device->device_id,
-            'predicted_water_level' => $validated['predicted_water_level_cm'],
-            'predicted_time'        => now()->addMinutes($validated['minutes_ahead']),
-            'predicted_risk'        => $validated['risk'],
-            'generated_at'          => now(),
-        ]);
+        $now = now();
+
+        // All three rows or none
+        return DB::transaction(fn () => new Collection(array_map(
+            fn (array $item, int $i) => PredictionResult::create([
+                'device_id'             => $device->device_id,
+                'predicted_water_level' => $item['level_cm'],
+                'predicted_time'        => $anchor->copy()->addSeconds(($i + 1) * self::STEP_SECONDS),
+                'predicted_risk'        => $item['risk'],
+                'generated_at'          => $now,
+            ]),
+            $valid['items'],
+            range(0, self::STEPS - 1),
+        )));
     }
 }

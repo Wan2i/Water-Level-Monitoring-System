@@ -47,6 +47,7 @@ class StoreSensorReadingRequest extends FormRequest
             'recorded_at' => [
                 'nullable',
                 'date',
+                'before_or_equal:+1 minute',
             ],
         ];
     }

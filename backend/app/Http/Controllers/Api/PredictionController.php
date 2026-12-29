@@ -22,16 +22,15 @@ class PredictionController extends Controller
     }
 
     // POST /api/devices/{device}/predictions  (generates a new one via Gemini)
-    public function store(Device $device, GeminiPredictionService $gemini): JsonResponse|PredictionResource
-    {
-        try {
-            $prediction = $gemini->predict($device);
-        } catch (ConnectionException | RequestException $e) {
-            report($e);   // full detail goes to storage/logs, not to the client
-
-            return response()->json(['message' => 'AI service is unavailable. Try again shortly.'], 502);
-        }
-
-        return (new PredictionResource($prediction))->response()->setStatusCode(201);
+public function store(Device $device, GeminiPredictionService $gemini): JsonResponse
+{
+    try {
+        $predictions = $gemini->predict($device);
+    } catch (ConnectionException | RequestException $e) {
+        report($e);
+        return response()->json(['message' => 'AI service is unavailable.'], 502);
     }
+
+    return PredictionResource::collection($predictions)->response()->setStatusCode(201);
+}
 }
